@@ -1,9 +1,9 @@
 # ==============================================================================
 # Michiko Kernel - Automated Build Workflow
 # Target    : Poco X3 NFC (surya/karna)
-# Branch    : SuperPotato
+# Branch    : lineage-24.0
 # Runner    : ubuntu-24.04
-# Toolchain : FoxeClang v18.1.8 + FoxGCC ARM32 v17.0
+# Toolchain : AOSP Clang r614150 + FoxGCC ARM32 v17.0
 # ==============================================================================
 
 name: SuperPotato Kernel
@@ -78,8 +78,8 @@ jobs:
       - name: Checkout kernel source
         uses: actions/checkout@v4
         with:
-          repository: FoxMiko-Labs/kernel_xiaomi_surya
-          ref: potatonew
+          repository: Fox-Prjkt/msm-4.14
+          ref: lineage-24.0
           token: ${{ secrets.GH_PAT }}
           fetch-depth: 5
           path: kernel-source
@@ -127,24 +127,23 @@ jobs:
             rsync dwarves make libdw-dev pkg-config device-tree-compiler
 
       # --------------------------------------------------------------------
-      # 4. Restore FoxeClang cache
+      # 4. Restore AOSP Clang cache
       # --------------------------------------------------------------------
-      - name: Restore FoxeClang cache
+      - name: Restore AOSP Clang cache
         id: cache-clang
         uses: actions/cache@v4
         with:
           path: ${{ env.CLANG_DIR }}
-          key: FoxeClang-24.0-20260822
+          key: aosp-clang-r614150
 
-      - name: Download and extract FoxeClang
+      - name: Download and extract AOSP Clang
         if: steps.cache-clang.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$CLANG_DIR"
-          curl -fSL --retry 3 -o foxe-clang.tar.zst \
-            "https://github.com/FoxMiko-Labs/FoxeClang/releases/download/v24.0-20260822/FoxeClang-24.0-20260822.tar.zst"
-          tar --use-compress-program=zstd -xf foxe-clang.tar.zst \
-            -C "$CLANG_DIR" --strip-components=1
-          rm -f foxe-clang.tar.zst
+          curl -fSL --retry 3 -o aosp-clang.tar.gz \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/mirror-goog-main-llvm-toolchain-source/clang-r614150.tar.gz"
+          tar -xf aosp-clang.tar.gz -C "$CLANG_DIR"
+          rm -f aosp-clang.tar.gz
 
       # --------------------------------------------------------------------
       # 5. Restore FoxGCC ARM32 cache
@@ -342,9 +341,9 @@ jobs:
 
           | Key       | Value                    |
           |-----------|--------------------------|
-          | Branch    | \`SuperPotato\`          |
-          | Runner    | \`ubuntu-22.04\`         |
-          | Clang     | FoxeClang v24.0.         |
+          | Branch    | \`lineage-24.0\`         |
+          | Runner    | \`ubuntu-24.04\`         |
+          | Clang     | AOSP Clang r614150       |
           | GCC ARM32 | FoxGCC v17.0-20260822    |
           | Defconfig | \`${DEFCONFIG}\`         |
           | Variant   | ${VARIANT_DISPLAY}       |
