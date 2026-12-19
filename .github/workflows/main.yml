@@ -18,6 +18,17 @@ on:
       - ".github/**"
 
   workflow_dispatch:
+    inputs:
+      tag_suffix:
+        description: 'Tag suffix (optional, prevents same-day release overwrite, e.g. r2 / test)'
+        required: false
+        default: ''
+        type: string
+      thinlto:
+        description: 'Enable ThinLTO'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -189,6 +200,8 @@ jobs:
       DEFCONFIG: surya_defconfig
       ENABLE_KERNELSU: ${{ matrix.variant == 'KSU' && 'true' || 'false' }}
       VARIANT_LABEL: ${{ matrix.variant }}
+      ENABLE_THINLTO: ${{ github.event.inputs.thinlto == 'true' && 'true' || 'false' }}
+      TAG_SUFFIX: ${{ github.event.inputs.tag_suffix || '' }}
 
     steps:
       # --------------------------------------------------------------------
@@ -349,16 +362,56 @@ jobs:
             VARIANT_DISPLAY="Non-KSU"
           fi
 
-          ZIP_NAME="${KERNEL_NAME}-${VARIANT_LABEL}-${DATE_TAG}.zip"
+          # Optional suffix to avoid same-day tag collisions (from workflow_dispatch input)
+          SAFE_SUFFIX=""
+          if [[ -n "${TAG_SUFFIX:-}" ]]; then
+            SAFE_SUFFIX=$(echo "$TAG_SUFFIX" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^-+//; s/-+$//')
+          fi
+          if [[ -n "$SAFE_SUFFIX" ]]; then
+            NAME_TAG="${DATE_TAG}-${SAFE_SUFFIX}"
+          else
+            NAME_TAG="${DATE_TAG}"
+          fi
+
+          ZIP_NAME="${KERNEL_NAME}-${VARIANT_LABEL}-${NAME_TAG}.zip"
 
           echo "DATE_TAG=${DATE_TAG}"               >> "$GITHUB_ENV"
+          echo "NAME_TAG=${NAME_TAG}"               >> "$GITHUB_ENV"
           echo "SHORT_SHA=${SHORT_SHA}"             >> "$GITHUB_ENV"
           echo "VARIANT_DISPLAY=${VARIANT_DISPLAY}" >> "$GITHUB_ENV"
           echo "ZIP_NAME=${ZIP_NAME}"               >> "$GITHUB_ENV"
           echo "ZIP_PATH=${GITHUB_WORKSPACE}/${ZIP_NAME}" >> "$GITHUB_ENV"
 
-          echo "date_tag=${DATE_TAG}"   >> "$GITHUB_OUTPUT"
+          echo "date_tag=${NAME_TAG}"   >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      # --------------------------------------------------------------------
+      # 8.5. Apply ThinLTO config (optional)
+      # --------------------------------------------------------------------
+      - name: Apply ThinLTO config
+        if: env.ENABLE_THINLTO == 'true'
+        run: |
+          CFG="$KERNEL_DIR/arch/arm64/configs/$DEFCONFIG"
+          echo "Enabling ThinLTO in $CFG"
+          # Ensure LTO_CLANG + THINLTO enabled and LTO_NONE disabled
+          for k in CONFIG_LTO_CLANG CONFIG_THINLTO; do
+            if grep -q "^# ${k} is not set" "$CFG"; then
+              sed -i "s/^# ${k} is not set/${k}=y/" "$CFG"
+            elif grep -q "^${k}=" "$CFG"; then
+              sed -i "s/^${k}=.*/${k}=y/" "$CFG"
+            else
+              echo "${k}=y" >> "$CFG"
+            fi
+          done
+          for k in CONFIG_LTO_NONE; do
+            if grep -q "^${k}=y" "$CFG"; then
+              sed -i "s/^${k}=y/# ${k} is not set/" "$CFG"
+            elif ! grep -q "^# ${k} is not set" "$CFG"; then
+              echo "# ${k} is not set" >> "$CFG"
+            fi
+          done
+          echo "ThinLTO config applied:"
+          grep -n "CONFIG_LTO_CLANG\|CONFIG_THINLTO\|CONFIG_LTO_NONE" "$CFG" || true
 
       # --------------------------------------------------------------------
       # 9. Build kernel
@@ -368,6 +421,7 @@ jobs:
           echo "Device    : $TARGET_DEVICE"
           echo "Defconfig : $DEFCONFIG"
           echo "Variant   : $VARIANT_DISPLAY"
+          echo "ThinLTO   : ${ENABLE_THINLTO:-false}"
           echo "CPU cores : $(nproc --all)"
 
           if [[ ! -f "$KERNEL_DIR/buildci.sh" ]]; then
@@ -722,6 +776,8 @@ jobs:
           echo "RELEASE_URL=${RELEASE_URL}"     >> "$GITHUB_ENV"
           echo "ZIP_NONKSU=${ZIP_NONKSU}"       >> "$GITHUB_ENV"
           echo "ZIP_KSU=${ZIP_KSU}"             >> "$GITHUB_ENV"
+          echo "THINLTO=${{ github.event.inputs.thinlto == 'true' && 'true' || 'false' }}" >> "$GITHUB_ENV"
+          echo "TAG_SUFFIX=${{ github.event.inputs.tag_suffix || '' }}" >> "$GITHUB_ENV"
 
       # --------------------------------------------------------------------
       # 2. Download both ZIPs and both message_id files
@@ -794,6 +850,10 @@ jobs:
             echo "| Clang     | AOSP Clang r614150    |"
             echo "| GCC ARM32 | FoxGCC v17.0-20260822 |"
             echo "| Defconfig | \`${DEFCONFIG}\`      |"
+            echo "| ThinLTO   | \`${THINLTO}\`          |"
+            if [[ -n "${TAG_SUFFIX:-}" ]]; then
+              echo "| Tag Suffix | \`${TAG_SUFFIX}\`    |"
+            fi
             echo ""
             echo "---"
             echo ""
