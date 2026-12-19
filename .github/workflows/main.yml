@@ -69,7 +69,7 @@ jobs:
               return s if len(s) <= w else s[:w-1] + "…"
 
           def render_std(nonksu, ksu, footer=None):
-              w = 36
+              w = 58
               top = "┌" + "─" * w + "┐"
               sep = "├" + "─" * w + "┤"
               mid = "├" + "─" * 10 + "┬" + "─" * (w - 11) + "┤"
@@ -547,7 +547,7 @@ jobs:
                           name = (st.get("name") or "").strip()
                           break
                   name = name or (conclusion or "Failed")
-                  return "❌ " + cut(name, 18)
+                  return "❌ " + cut(name, 42)
               if status == "queued":
                   return "⏳ Queued"
               if status == "in_progress":
@@ -556,14 +556,14 @@ jobs:
                           n = (st.get("name") or "Running").strip()
                           d = duration(st.get("started_at"))
                           if d:
-                              return "🔄 " + cut(f"{d} {n}", 20)
-                          return "🔄 " + cut(n, 20)
+                              return "🔄 " + cut(f"{d} {n}", 44)
+                          return "🔄 " + cut(n, 44)
                   d = duration(job.get("started_at"))
                   return "🔄 " + (f"Running ({d})" if d else "Running")
               return "⏳ Waiting"
 
           def render_std(nonksu, ksu, footer=None):
-              w = 36
+              w = 58
               top = "┌" + "─" * w + "┐"
               sep = "├" + "─" * w + "┤"
               mid = "├" + "─" * 10 + "┬" + "─" * (w - 11) + "┤"
@@ -685,7 +685,7 @@ jobs:
     name: Create Unified Release
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    needs: build
+    needs: [build, tracker]
 
     permissions:
       contents: write
@@ -696,6 +696,8 @@ jobs:
       TARGET_DEVICE: "POCO X3 NFC (surya/karna)"
       DEFCONFIG: surya_defconfig
       KERNEL_NAME: SuperPotato
+      MESSAGE_ID: ${{ needs.tracker.outputs.message_id }}
+      TG_MODE: ${{ needs.tracker.outputs.tg_mode }}
 
     steps:
       # --------------------------------------------------------------------
@@ -834,36 +836,169 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # --------------------------------------------------------------------
-      # 7. Notify Telegram — release published
+      # 7. Update Telegram tracker — final result with download + KSU managers
       # --------------------------------------------------------------------
-      - name: Notify Telegram — release published
+      - name: Update Telegram tracker (final)
         env:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
         run: |
           python3 - << 'PYEOF'
-          import os, requests
+          import os, json, html, urllib.request, urllib.parse
 
-          token     = os.environ["TG_BOT_TOKEN"]
-          chat_id   = os.environ["TG_CHAT_ID"]
+          token = os.environ["TG_BOT_TOKEN"]
+          chat_id = os.environ["TG_CHAT_ID"]
           thread_id = os.environ["TG_THREAD_ID"]
+          message_id = os.environ.get("MESSAGE_ID", "").strip()
+          mode = os.environ.get("TG_MODE", "std").strip() or "std"
+          kernel = os.environ.get("KERNEL_NAME", "Kernel")
+          release_url = os.environ["RELEASE_URL"]
+          device = os.environ.get("TARGET_DEVICE", "-")
+          nonksu_size = os.environ.get("NONKSU_SIZE", "-")
+          ksu_size = os.environ.get("KSU_SIZE", "-")
+          ref = "lineage-24.0"
+          run_no = os.environ.get("GITHUB_RUN_NUMBER", "-")
 
-          text = (
-              "SuperPotato Kernel - Release Published\n"
-              "\n"
-              "Device     : " + os.environ["TARGET_DEVICE"] + "\n"
-              "Non-KSU    : " + os.environ["NONKSU_SIZE"] + "\n"
-              "KernelSU   : " + os.environ["KSU_SIZE"] + "\n"
-              "Release    : " + os.environ["RELEASE_URL"]
-          )
+          managers = [
+              ("KSU Official", "https://t.me/KernelSU_group/3234"),
+              ("KernelSU-Next", "https://t.me/ksunext_ci"),
+              ("xxKSU", "https://github.com/backslashxx/KernelSU/releases"),
+              ("BakaSU", "https://t.me/BakaSU_Grp/4"),
+              ("FinaSU", "https://t.me/FinaSU"),
+              ("SukiSU", "https://t.me/Sukiksu/7114"),
+          ]
 
-          resp = requests.post(
-              "https://api.telegram.org/bot" + token + "/sendMessage",
-              data={
-                  "chat_id"           : chat_id,
-                  "message_thread_id" : thread_id,
-                  "text"              : text,
-              },
-              timeout=30,
-          )
-          print("HTTP status : " + str(resp.status_code))
+          def esc(s):
+              return html.escape(str(s), quote=False)
+          def cut(s, w):
+              s = str(s)
+              return s if len(s) <= w else s[:w-1] + "…"
+
+          def render_std():
+              w = 58
+              top = "┌" + "─" * w + "┐"
+              sep = "├" + "─" * w + "┤"
+              bot = "└" + "─" * w + "┘"
+              def row(label, value):
+                  text = f" {label:<9}: {value}"
+                  text = cut(text, w)
+                  return "│" + text.ljust(w) + "│"
+              title = cut(f" {kernel} Build Result", w).ljust(w)
+              lines = [
+                  top, "│"+title+"│", sep,
+                  row("Device", device),
+                  row("Branch", ref),
+                  row("Non-KSU", "✅ Done (" + nonksu_size + ")"),
+                  row("KSU", "✅ Done (" + ksu_size + ")"),
+                  row("Run", "#" + str(run_no)),
+                  sep,
+                  "│" + cut(" ✅ All builds completed", w).ljust(w) + "│",
+                  bot,
+              ]
+              msg = "<b>⚡ " + esc(kernel) + " Build Tracker</b>\n<pre>" + esc("\n".join(lines)) + "</pre>"
+              msg += "\n\n<b>⬇️ Download:</b> <a href=\"" + esc(release_url) + "\">GitHub Release</a>"
+              msg += "\n<b>📦 KSU Managers:</b>"
+              for name, url in managers:
+                  msg += "\n• <a href=\"" + esc(url) + "\">" + esc(name) + "</a>"
+              return msg
+
+          def render_rich():
+              def row(label, value):
+                  return "<tr><th align=\"left\">" + esc(label) + "</th><td>" + esc(value) + "</td></tr>"
+              h = "<table bordered>"
+              h += "<tr><th colspan=\"2\" align=\"center\">⚡ " + esc(kernel) + " Build Tracker</th></tr>"
+              h += row("Device", device)
+              h += row("NonKSU", "✅ Done (" + nonksu_size + ")")
+              h += row("KSU", "✅ Done (" + ksu_size + ")")
+              h += row("Branch", ref)
+              h += row("Run", "#" + str(run_no))
+              h += row("Status", "✅ All builds completed")
+              h += "</table>"
+              return h
+
+          def api_post(method, payload):
+              data = urllib.parse.urlencode(payload).encode()
+              req = urllib.request.Request(
+                  f"https://api.telegram.org/bot{token}/{method}",
+                  data=data,
+                  headers={"Content-Type": "application/x-www-form-urlencoded"},
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return json.loads(r.read().decode())
+              except Exception as e:
+                  try:
+                      body = e.read().decode()
+                      return json.loads(body)
+                  except Exception:
+                      return {"ok": False, "description": str(e)}
+
+          def send_fallback(text, reply_markup=None):
+              payload = {
+                  "chat_id": chat_id,
+                  "message_thread_id": thread_id,
+                  "text": text,
+                  "parse_mode": "HTML",
+                  "disable_web_page_preview": "true",
+              }
+              if reply_markup:
+                  payload["reply_markup"] = json.dumps(reply_markup)
+              return api_post("sendMessage", payload)
+
+          # Inline keyboard for standard Bot API
+          keyboard = {
+              "inline_keyboard": [
+                  [{"text": "⬇️ Download (GitHub Release)", "url": release_url}],
+                  [
+                      {"text": "KSU Official", "url": managers[0][1]},
+                      {"text": "KernelSU-Next", "url": managers[1][1]},
+                  ],
+                  [
+                      {"text": "xxKSU", "url": managers[2][1]},
+                      {"text": "BakaSU", "url": managers[3][1]},
+                  ],
+                  [
+                      {"text": "FinaSU", "url": managers[4][1]},
+                      {"text": "SukiSU", "url": managers[5][1]},
+                  ],
+              ]
+          }
+
+          # Try to update the existing tracker message
+          if message_id:
+              if mode == "rich":
+                  # Rich mode: use rich_message + tg-button rows (reference style)
+                  btns = ""
+                  btns += '<tg-button-row><tg-button type="url" url="' + esc(release_url) + '" style="success">⬇ Download</tg-button></tg-button-row>'
+                  btns += '<tg-button-row><tg-button type="url" url="' + esc(managers[0][1]) + '" style="secondary">KSU Official</tg-button><tg-button type="url" url="' + esc(managers[1][1]) + '" style="secondary">KernelSU-Next</tg-button></tg-button-row>'
+                  btns += '<tg-button-row><tg-button type="url" url="' + esc(managers[2][1]) + '" style="secondary">xxKSU</tg-button><tg-button type="url" url="' + esc(managers[3][1]) + '" style="secondary">BakaSU</tg-button></tg-button-row>'
+                  btns += '<tg-button-row><tg-button type="url" url="' + esc(managers[4][1]) + '" style="secondary">FinaSU</tg-button><tg-button type="url" url="' + esc(managers[5][1]) + '" style="secondary">SukiSU</tg-button></tg-button-row>'
+                  rich = json.dumps({"html": render_rich() + btns, "skip_entity_detection": True})
+                  res = api_post("editMessageText", {
+                      "chat_id": chat_id,
+                      "message_id": message_id,
+                      "rich_message": rich,
+                  })
+                  print("rich edit:", res.get("ok"), res.get("description", ""))
+                  if res.get("ok"):
+                      raise SystemExit(0)
+                  # fallback to std edit
+                  mode = "std"
+
+              res = api_post("editMessageText", {
+                  "chat_id": chat_id,
+                  "message_id": message_id,
+                  "text": render_std(),
+                  "parse_mode": "HTML",
+                  "disable_web_page_preview": "true",
+                  "reply_markup": json.dumps(keyboard),
+              })
+              print("std edit:", res.get("ok"), res.get("description", ""))
+              if res.get("ok"):
+                  raise SystemExit(0)
+
+          # Fallback: send a new message
+          res = send_fallback(render_std(), keyboard)
+          print("send fallback:", res.get("ok"), res.get("description", ""))
+          if not res.get("ok"):
+              raise SystemExit(1)
           PYEOF
