@@ -1,5 +1,7 @@
 # Xiaomi Poco X3 NFC (surya) Custom Kernel
 
+[![Total Downloads](https://img.shields.io/github/downloads/Michikoextv2/CI-SuperPotato/total?style=for-the-badge&label=Total%20Downloads)](https://github.com/Michikoextv2/CI-SuperPotato/releases)
+
 This repository contains the custom kernel source code and releases for the Xiaomi Poco X3 NFC (device codename: surya). 
 
 ## Overview
