@@ -935,7 +935,7 @@ jobs:
           SSH_CMD="ssh -i ~/.ssh/sf_key -o IdentitiesOnly=yes -o BatchMode=yes"
           REMOTE_PATH="${SF_PATH// /\\ }"
 
-          rsync -avz --progress --mkpath -e "$SSH_CMD" \
+          rsync -avz --progress -e "$SSH_CMD" \
             "dist/${ZIP_NONKSU}" "dist/${ZIP_KSU}" \
             "$SF_USER@$SF_HOST:$REMOTE_PATH/"
 
